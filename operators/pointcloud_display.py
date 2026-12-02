@@ -31,8 +31,8 @@ from bpy.types import PropertyGroup, Panel
 
 from .utils import getPointCloudMaterial, setPointCloudMaterial
 from .utils.pointcloud_utils import POINTCLOUD_NODE_GROUP, COLOR_ATTRIBUTE, UV_ATTRIBUTE, CLIP_OBJECT_INPUT, CLIP_KEEP_INSIDE_INPUT
-from .utils.pointcloud_utils import SECTION_OBJECT_INPUT, SECTION_THICKNESS_INPUT
-from .utils.pointcloud_utils import addPointFilterModifier, pointFilterModifier, getModifierInput, setModifierInput, addSectionHelper
+from .utils.pointcloud_utils import SECTION_OBJECT_INPUT, SECTION_THICKNESS_INPUT, HEIGHT_SCALE_INPUT, ELEVATION_ATTRIBUTE, ensureHeightScale
+from .utils.pointcloud_utils import addPointFilterModifier, pointFilterModifier, getModifierInput, setModifierInput, addSectionHelper, groupInputIdentifier
 
 ATTRIBUTE_MATERIAL = 'BGIS_PointCloud_Attr'
 NUMERIC_TYPES = {'FLOAT', 'INT', 'INT8', 'BOOLEAN'}
@@ -176,7 +176,13 @@ def applyColorBy(obj):
 	maprange, ramp = nodes['Map Range'], nodes['Color Ramp'].color_ramp
 	for link in list(maprange.inputs['Value'].links):
 		links.remove(link)
-	if source == 'ELEVATION':
+	mod = pointCloudModifier(obj)
+	if source == 'ELEVATION' and mod is not None:
+		#the true elevation stored by the group, the displayed z is exaggerated by its height scale
+		ensureHeightScale(mod.node_group)
+		nodes['Attribute'].attribute_name = ELEVATION_ATTRIBUTE
+		links.new(nodes['Attribute'].outputs['Fac'], maprange.inputs['Value'])
+	elif source == 'ELEVATION':
 		links.new(nodes['Elevation'].outputs['Z'], maprange.inputs['Value'])
 	else:
 		nodes['Attribute'].attribute_name = source
@@ -264,6 +270,20 @@ def setPointSize(self, value):
 		if mod is not None:
 			setModifierInput(mod, 'Radius', value)
 
+def getHeightScale(self):
+	mod = pointCloudModifier(self.id_data)
+	if mod is None or groupInputIdentifier(mod.node_group, HEIGHT_SCALE_INPUT) is None:
+		return 1.0
+	return float(getModifierInput(mod, HEIGHT_SCALE_INPUT))
+
+def setHeightScale(self, value):
+	for obj in selectedPointClouds(self.id_data):
+		mod = pointCloudModifier(obj)
+		if mod is not None:
+			ensureHeightScale(mod.node_group)
+			if groupInputIdentifier(mod.node_group, HEIGHT_SCALE_INPUT) is not None:
+				setModifierInput(mod, HEIGHT_SCALE_INPUT, value)
+
 def getFilterInput(obj, name, default):
 	mod = pointFilterModifier(obj)
 	value = getModifierInput(mod, name) if mod is not None else None
@@ -298,6 +318,8 @@ class BGIS_PG_pointcloud(PropertyGroup):
 	rasterMaterial: PointerProperty(type=bpy.types.Material, description="Material of the raster projected with Colorize points from raster")
 	pointSize: FloatProperty(name="Point size", description="Radius of the points, set on all the selected point clouds",
 		min=0, subtype='DISTANCE', get=getPointSize, set=setPointSize)
+	heightScale: FloatProperty(name="Height scale", description="Vertical exaggeration of the points from elevation 0, set on all the selected point clouds",
+		min=0, soft_max=20, default=1, get=getHeightScale, set=setHeightScale)
 	clipObject: filterObjectProperty(CLIP_OBJECT_INPUT, "Clip by",
 		"Closed mesh removing the points inside it, set on all the selected point clouds")
 	keepInside: BoolProperty(name="Keep inside", description="Keep only the points inside the clip mesh",
@@ -406,6 +428,7 @@ class BGIS_PT_pointcloud(Panel):
 			row.operator('bgis.pointcloud_reset_range', text='', icon='FILE_REFRESH')
 			layout.prop(settings, 'ramp')
 		layout.prop(settings, 'pointSize')
+		layout.prop(settings, 'heightScale')
 		drawSelectedCount(layout, obj)
 		layout.operator('object.colorize_points', icon='IMAGE_DATA')
 

@@ -38,7 +38,7 @@ from .utils import bpyGeoRaster, exportAsMesh
 from .utils import placeObj, adjust3Dview, showTextures, addTexture, getBBOX
 from .utils import rasterExtentToMesh, geoRastUVmap, setDisplacer
 from .utils import getPointCloudMaterial, setPointColors, setPointCloudMaterial
-from .utils.pointcloud_utils import POINTCLOUD_NODE_GROUP, COLOR_ATTRIBUTE
+from .utils.pointcloud_utils import POINTCLOUD_NODE_GROUP, COLOR_ATTRIBUTE, ensureHeightScale
 from .pointcloud_display import setColorBy
 from ..core.utils import BBOX
 
@@ -423,6 +423,7 @@ class IMPORTLAZ_OT_georaster(Operator, ImportHelper):
 def assignPointCloudNodes(obj, pointSize):
 	"""Display a mesh of vertices as a BlenderGIS point cloud: geometry nodes points with the point cloud material"""
 	node_group = bpy.data.node_groups.get(POINTCLOUD_NODE_GROUP) or newPointCloudNodeGroup(getPointCloudMaterial(), pointSize)
+	ensureHeightScale(node_group) #shared group of a file made before the height scale
 	modifier = obj.modifiers.new(POINTCLOUD_NODE_GROUP, 'NODES')
 	modifier.node_group = node_group
 	# Shared template group: make sure it shows the point colors (heals groups edited by older versions)
@@ -477,6 +478,7 @@ def newPointCloudNodeGroup(material_pointcloud, pointSize):
 	_placeNodeAlongside(node_mesh_to_points, group_in, padding)
 	_placeNodeAlongside(node_set_material, node_mesh_to_points, padding)
 	_placeNodeAlongside(group_out, node_set_material, padding)
+	ensureHeightScale(node_group)
 	return node_group
 
 

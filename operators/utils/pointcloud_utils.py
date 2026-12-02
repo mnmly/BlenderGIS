@@ -13,6 +13,8 @@ POINTCLOUD_MATERIAL = 'BGIS_PointCloud'
 POINTCLOUD_RASTER_MATERIAL = 'BGIS_PointCloud_Raster'
 COLOR_ATTRIBUTE = 'Col' #per point color (LAS RGB or baked raster)
 UV_ATTRIBUTE = 'geo_uv_texture' #per point raster uv coordinates
+HEIGHT_SCALE_INPUT = 'Height Scale' #vertical exaggeration of the point cloud group
+ELEVATION_ATTRIBUTE = 'bgis_elevation' #true elevation of the points, stored before the exaggeration, colors them
 FALLBACK_COLOR = (0.6, 0.6, 0.6, 1.0) #color of points without color data
 #shared geometry nodes group clipping / sectioning any point cloud (mesh vertices or point cloud object),
 #used by its own modifier at the top of the stack, the inputs are set per modifier
@@ -112,6 +114,53 @@ def groupInputIdentifier(node_group, name):
 		if item.item_type == 'SOCKET' and item.in_out == 'INPUT' and item.name == name:
 			return item.identifier
 	return None
+
+def ensureHeightScale(node_group):
+	'''
+	Give a point cloud group its Height Scale input (groups made before it existed are upgraded):
+	z is multiplied from 0 (the vertical datum) before making the points, the true z is stored
+	in ELEVATION_ATTRIBUTE so the elevation colors do not change with the exaggeration.
+	'''
+	if groupInputIdentifier(node_group, HEIGHT_SCALE_INPUT) is not None:
+		return
+	nodes, links = node_group.nodes, node_group.links
+	groupIn = next((n for n in nodes if n.type == 'GROUP_INPUT'), None)
+	toPoints = next((n for n in nodes if n.type == 'MESH_TO_POINTS'), None)
+	if groupIn is None or toPoints is None or not toPoints.inputs['Mesh'].links:
+		log.warning(f"Cannot add a height scale to the node group {node_group.name}: unexpected nodes")
+		return
+	socket = node_group.interface.new_socket(HEIGHT_SCALE_INPUT, in_out='INPUT', socket_type='NodeSocketFloat')
+	socket.default_value = 1.0
+	socket.min_value = 0.0
+	meshLink = toPoints.inputs['Mesh'].links[0]
+	source = meshLink.from_socket
+	links.remove(meshLink)
+
+	position = nodes.new('GeometryNodeInputPosition')
+	split = nodes.new('ShaderNodeSeparateXYZ')
+	store = nodes.new('GeometryNodeStoreNamedAttribute')
+	store.data_type = 'FLOAT'
+	store.domain = 'POINT'
+	store.inputs['Name'].default_value = ELEVATION_ATTRIBUTE
+	scale = nodes.new('ShaderNodeMath')
+	scale.operation = 'MULTIPLY'
+	join = nodes.new('ShaderNodeCombineXYZ')
+	setPosition = nodes.new('GeometryNodeSetPosition')
+
+	links.new(source, store.inputs['Geometry'])
+	links.new(position.outputs['Position'], split.inputs['Vector'])
+	links.new(split.outputs['Z'], store.inputs['Value'])
+	links.new(store.outputs['Geometry'], setPosition.inputs['Geometry'])
+	links.new(split.outputs['X'], join.inputs['X'])
+	links.new(split.outputs['Y'], join.inputs['Y'])
+	links.new(split.outputs['Z'], scale.inputs[0])
+	links.new(groupIn.outputs[HEIGHT_SCALE_INPUT], scale.inputs[1])
+	links.new(scale.outputs['Value'], join.inputs['Z'])
+	links.new(join.outputs['Vector'], setPosition.inputs['Position'])
+	links.new(setPosition.outputs['Geometry'], toPoints.inputs['Mesh'])
+	x, y = groupIn.location.x, groupIn.location.y - 300
+	for i, node in enumerate([position, split, store, scale, join, setPosition]):
+		node.location = (x + i * 200, y)
 
 def getModifierInput(mod, name):
 	'''Value of a geometry nodes group input on the modifier'''
