@@ -51,7 +51,9 @@ Notes :
 
 **LiDAR import (.las / .laz) :** *GIS > Import > LIDAR (.las .laz)*. The CRS is read from the file (compound CRS are reduced to their horizontal part) or set by hand. Files without a CRS named after an Ordnance Survey grid tile (e.g. Environment Agency `TQ2580_P_8301_20120402_20120416.laz`) whose points lie in that tile use British National Grid (EPSG:27700), points can be clipped to the bounding box of an object, and RGB is kept.
 
-**Point Cloud panel :** in the *GIS* tab of the sidebar, choose what colors the points: RGB, elevation, intensity, classification (ASPRS palette) or any other attribute, with a color ramp and value range. Point size is set here too, for all the selected point clouds.
+**Point Cloud panel :** in the *GIS* tab of the sidebar, choose what colors the points: RGB, elevation, intensity, classification (ASPRS palette) or any other attribute, with a color ramp and value range. Point size and *Height scale* (vertical exaggeration from elevation 0, colors keep the true elevations) are set here too, for all the selected point clouds.
+
+**Terrain panel :** in the *GIS* tab, for a terrain (a DEM imported as displacement): *Drape raster* projects a raster of the scene on it, keeping its material's nodes, and hides its plane; *Height scale* exaggerates the relief and *Detail* sets the subdivision.
 
 **Clip and Section panel :** for any point cloud (BlenderGIS imports, PLY or gaussian splat meshes made of vertices, Blender point cloud objects), *Add clip and section* adds a modifier first in the stack. *Clip by* removes the points inside a closed mesh (or keeps only them with *Keep inside*), *Section by* shows only the points within *Thickness* of an object's XY plane. *Add section helper* adds an empty parented to the point cloud that drives the section: rotate or move it to sweep the section through the cloud. With several point clouds selected (e.g. neighbouring tiles), the settings apply to all of them.
 
@@ -63,6 +65,7 @@ Notes :
 - The scene takes the project CRS, centered on the QGIS map view, and the QGIS groups become collections.
 - Layer CRS, single symbol colors and drawing order are kept.
 - Supported layers : shapefiles, GeoJSON and other GDAL vector formats, georeferenced rasters, ASCII grids, point clouds and XYZ tile basemaps (downloaded for the map view, at the *Basemap size* resolution).
+- Each raster layer is imported as an *Image*, a *Terrain* (mesh displaced by its elevations) or a *Point cloud* (a point per pixel). Layers named like elevation data (DEM, DSM, DTM, SRTM…) or drawn as hillshade default to *Terrain*.
 - The project file is read again on each import, so edits made in QGIS are picked up.
 
 **GDAL vector formats :** *GIS > Import > Vector, GDAL* reads GeoPackage, KML, MapInfo, FlatGeobuf, DXF, CSV, GML... with layer choice, CRS, extrusion field and separate objects.

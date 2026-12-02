@@ -101,6 +101,36 @@ With the point cloud selected, the *Clip and Section* panel of the **GIS** tab w
 
 With several point clouds selected, such as neighbouring LiDAR tiles, the point size and the clip and section settings are set on all of them: pick the same clip mesh or section helper to cut through all the tiles at once.
 
+### Exaggerate the relief
+
+**Height scale**, under *Point size* in the *Point Cloud* panel, stretches the points vertically from elevation 0: at 3, a point 30 m high is drawn at 90 m. Use it when the relief is small compared with the area, e.g. a city a few tens of metres above sea level. Colors by *Elevation* still use the true heights, so the *Min* / *Max* range stays in real metres. Like the point size, it applies to all the selected point clouds.
+
+## 8. Elevation data: terrain or point cloud
+
+A raster of elevations (DEM, DSM, DTM: one value in metres per pixel) can become 3D. In the QGIS import dialog, each raster layer has a menu at the end of its row:
+
+- **Image**: the raster on a flat plane, like an orthophoto.
+- **Terrain**: a mesh displaced by the elevations.
+- **Point cloud**: a point per pixel at its elevation, a regular BlenderGIS point cloud (colors, clip and section, height scale). Above 4 million pixels, a regular subset of them is kept.
+
+Layers whose name or file name looks like elevation data (*DEM*, *DSM*, *DTM*, *SRTM*, *elevation*, *height*, *terrain*…) or that QGIS draws as hillshade start on *Terrain*; the others on *Image*.
+
+Web basemaps (XYZ tiles, Google Earth Engine layers) are always images: their tiles are colored pictures, not elevations. To use such a layer as a terrain, export it from QGIS as a GeoTIFF first. For an Earth Engine layer, use the Earth Engine plugin's *Export Image to GeoTIFF* with a *Scale* close to the data's resolution (e.g. 15 to 30 m, not the default 1000 m) and the scene CRS as *Projection*, then add the GeoTIFF to the QGIS project or import it with *GIS > Import > Georeferenced raster* (mode *DEM as displacement texture*).
+
+### The Terrain panel
+
+Select a terrain and open the **GIS** tab of the sidebar: the **Terrain** panel shows
+
+- **Drape raster**: pick a raster of the scene (an orthophoto, a basemap, another exported layer) to project it on the terrain from above. Its material is copied, so nodes added to it, like a color range, come along. Its flat plane is hidden, since it would cut through the relief. With several terrains selected, it is draped on all of them.
+- **Height scale**: exaggerates the relief (the strength of the displacement, 1 is true scale).
+- **Detail (viewport / render)**: the subdivision levels of the terrain mesh. Higher shows more of the DEM's detail, and is slower.
+
+*Colorize points from raster* (*GIS > Object*) drapes terrains too, when they are part of the selection.
+
+### Rasters of values, like a DEM shown in color
+
+A raster exported with values rather than colors (elevations, or several bands of data) shows white or flat in Blender, which reads 0 to 1 as black to white. In the raster's material, set the *Image Texture* color space to **Non-Color**, then add a **Map Range** node (*Vector* type, *Clamp* on) between the image and the shader, with *From Min* / *From Max* set to the range QGIS displays, and a **Gamma** node of 2.2 after it to match the colors QGIS shows.
+
 ### Where the basemap images are saved
 
 Each basemap is saved as an image (PNG, with a `.wld` world file) in a **basemaps** folder next to the `.blend` file, and linked from there. Before the `.blend` file is saved for the first time, they are kept in the BlenderGIS cache folder, and copied to the basemaps folder when you save (also on *Save As* to another folder). Keep the basemaps folder with the `.blend` file when moving or sharing a project, or use *File > External Data > Pack Resources* to store the images inside the `.blend` file (*Colorize points from raster* needs them as files: unpack them first).
