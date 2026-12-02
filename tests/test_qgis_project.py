@@ -194,3 +194,22 @@ def test_custom_crs_without_authid(tmp_path, dataDir):
 	resolve = lambda w, p: seen.append(w) or 'EPSG:26910'
 	cloud, = qp.QgisProject.load(write(tmp_path, xml), resolve).layers
 	assert cloud.supported and cloud.crs == 'EPSG:26910' and seen == [wkt]
+
+
+def test_height_rasters(tmp_path, dataDir):
+	for name in ('GoogleDEM.tif', 'lidar_dtm.tif', 'demo.tif'):
+		(dataDir / name).write_bytes(b'')
+	hillshade = '<pipe><rasterrenderer type="hillshade" band="1"/></pipe>'
+	layers = [
+		maplayer('GoogleDEM', 'raster', 'gdal', './data/GoogleDEM.tif'),
+		maplayer('Terrain model', 'raster', 'gdal', './data/ortho.tif'),
+		maplayer('ground', 'raster', 'gdal', './data/lidar_dtm.tif'), #named by its file
+		maplayer('relief', 'raster', 'gdal', './data/ortho.tif', renderer=hillshade),
+		maplayer('ortho', 'raster', 'gdal', './data/ortho.tif'),
+		maplayer('demo', 'raster', 'gdal', './data/demo.tif'), #lowercase 'dem' in a word is not an acronym
+		maplayer('SRTM tiles', 'raster', 'wms', 'type=xyz&amp;url=https://t.example.org/%7Bz%7D/%7Bx%7D/%7By%7D.png', crs='EPSG:3857'),
+	]
+	ids = ('GoogleDEM', 'Terrain model', 'ground', 'relief', 'ortho', 'demo', 'SRTM tiles')
+	prj = qp.QgisProject.load(write(tmp_path, project(''.join(treeLayer(i) for i in ids), layers)))
+	assert [l.height for l in prj.layers] == [True, True, True, True, False, False, False] #XYZ tiles are colored images, never heights
+

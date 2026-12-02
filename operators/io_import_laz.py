@@ -417,92 +417,67 @@ class IMPORTLAZ_OT_georaster(Operator, ImportHelper):
 
 	def assign_geometry_node(self, obj, context):
 		"""Assign geometry node group for point cloud visualization"""
-		node_group_name = POINTCLOUD_NODE_GROUP
-		if node_group_name in bpy.data.node_groups:
-			node_group = bpy.data.node_groups[node_group_name]
-		else:
-			node_group = self.new_pointcloud_geometry_node_group(context, getPointCloudMaterial())
+		assignPointCloudNodes(obj, self.point_size)
 
-		modifier = obj.modifiers.new(node_group_name, 'NODES')
-		modifier.node_group = node_group
-		# Shared template group: make sure it shows the point colors (heals groups edited by older versions)
-		setPointCloudMaterial(obj, getPointCloudMaterial(), singleUser=False)
-		# Set point size from user preference
-		if hasattr(modifier, "properties"): # Blender 5.x: inputs are no longer IDProperties of the modifier
-			pointSize = getattr(modifier.properties.inputs, "Socket_2", None)
-			if pointSize is not None:
-				pointSize.value = self.point_size
-		elif "Socket_2" in modifier:
-			modifier["Socket_2"] = self.point_size
 
-	# ... [Rest of the geometry node methods remain the same as they handle visualization, 
-	# not the core georeferencing logic] ...
+def assignPointCloudNodes(obj, pointSize):
+	"""Display a mesh of vertices as a BlenderGIS point cloud: geometry nodes points with the point cloud material"""
+	node_group = bpy.data.node_groups.get(POINTCLOUD_NODE_GROUP) or newPointCloudNodeGroup(getPointCloudMaterial(), pointSize)
+	modifier = obj.modifiers.new(POINTCLOUD_NODE_GROUP, 'NODES')
+	modifier.node_group = node_group
+	# Shared template group: make sure it shows the point colors (heals groups edited by older versions)
+	setPointCloudMaterial(obj, getPointCloudMaterial(), singleUser=False)
+	# Set point size from user preference
+	if hasattr(modifier, "properties"): # Blender 5.x: inputs are no longer IDProperties of the modifier
+		socket = getattr(modifier.properties.inputs, "Socket_2", None)
+		if socket is not None:
+			socket.value = pointSize
+	elif "Socket_2" in modifier:
+		modifier["Socket_2"] = pointSize
+	return modifier
 
-	def place_node_alongside(self, node, other, padding, y = None):
-		node.location.x = other.location.x + other.width + padding
-		node.location.y = 0.0 if y == None else other.location.y
-	
-	def place_node_below(self, node, other, padding):
-		node.location.x = other.location.x
-		node.location.y = other.location.y - other.height - padding
+def _placeNodeAlongside(node, other, padding):
+	node.location.x = other.location.x + other.width + padding
+	node.location.y = 0.0
 
-	def node_for_type(self, sources, source_name, type_name):
-		return [source for source in sources if source.type == type_name and source.name == source_name][0]
+def _createInterfaceSocket(node_group, socket_name, in_out, socket_type):
+	if hasattr(node_group, 'interface'):
+		socket_type = 'NodeSocketInt' if socket_type == 'NodeSocketIntUnsigned' else socket_type
+		node_group.interface.new_socket(socket_name, in_out=in_out, socket_type=socket_type)
+	elif in_out == 'INPUT':
+		node_group.inputs.new(socket_type, socket_name)
+	else:
+		node_group.outputs.new(socket_type, socket_name)
 
-	def new_pointcloud_geometry_node_group(self, context, material_pointcloud):
-		''' Create a new empty node group that can be used
-			in a GeometryNodes modifier.
-		'''
-		node_group = bpy.data.node_groups.new(POINTCLOUD_NODE_GROUP, 'GeometryNodeTree')
-		nodes = node_group.nodes
-		links = node_group.links
+def newPointCloudNodeGroup(material_pointcloud, pointSize):
+	"""New geometry nodes group turning mesh vertices into points with the point cloud material"""
+	node_group = bpy.data.node_groups.new(POINTCLOUD_NODE_GROUP, 'GeometryNodeTree')
+	nodes = node_group.nodes
+	links = node_group.links
 
-		group_in = nodes.new('NodeGroupInput')
-		group_out = nodes.new('NodeGroupOutput')
-		node_mesh_to_points = nodes.new('GeometryNodeMeshToPoints')
-		node_set_material = nodes.new('GeometryNodeSetMaterial')
+	group_in = nodes.new('NodeGroupInput')
+	group_out = nodes.new('NodeGroupOutput')
+	node_mesh_to_points = nodes.new('GeometryNodeMeshToPoints')
+	node_set_material = nodes.new('GeometryNodeSetMaterial')
 
-		# Set properties
-		self.create_interface_socket(node_group, 'Geometry', 'OUTPUT', 'NodeSocketGeometry')
-		self.create_interface_socket(node_group, 'Geometry', 'INPUT', 'NodeSocketGeometry')
-		self.create_interface_socket(node_group, 'Radius', 'INPUT', 'NodeSocketFloat')
-		
-		node_mesh_to_points.inputs['Radius'].default_value = self.point_size
+	_createInterfaceSocket(node_group, 'Geometry', 'OUTPUT', 'NodeSocketGeometry')
+	_createInterfaceSocket(node_group, 'Geometry', 'INPUT', 'NodeSocketGeometry')
+	_createInterfaceSocket(node_group, 'Radius', 'INPUT', 'NodeSocketFloat')
 
-		# Set links
-		links.new(group_in.outputs['Geometry'], node_mesh_to_points.inputs['Mesh'])
-		links.new(group_in.outputs['Radius'], node_mesh_to_points.inputs['Radius'])
-		links.new(node_mesh_to_points.outputs['Points'], node_set_material.inputs['Geometry'])
-		node_set_material.inputs['Material'].default_value = material_pointcloud
-		links.new(node_set_material.outputs['Geometry'], group_out.inputs['Geometry'])
+	node_mesh_to_points.inputs['Radius'].default_value = pointSize
 
-		# Set locations 
-		padding = 50
-		group_in.location.x = 0
-		group_in.location.y = 0
+	links.new(group_in.outputs['Geometry'], node_mesh_to_points.inputs['Mesh'])
+	links.new(group_in.outputs['Radius'], node_mesh_to_points.inputs['Radius'])
+	links.new(node_mesh_to_points.outputs['Points'], node_set_material.inputs['Geometry'])
+	node_set_material.inputs['Material'].default_value = material_pointcloud
+	links.new(node_set_material.outputs['Geometry'], group_out.inputs['Geometry'])
 
-		self.place_node_alongside(node_mesh_to_points, group_in, padding)
-		self.place_node_alongside(node_set_material, node_mesh_to_points, padding)
-		self.place_node_alongside(group_out, node_set_material, padding)
-
-		return node_group
-
-	def create_interface_socket(self, node_group, socket_name, in_out, socket_type):
-		group_name = 'Group Input' if in_out == 'INPUT' else 'Group Output'
-		node_name = 'Node' + group_name.replace(' ', '')
-		if not group_name in node_group.nodes:
-			node = node_group.nodes.new(node_name)
-		if hasattr(node_group, 'interface'):
-			socket_type = 'NodeSocketInt' if socket_type == 'NodeSocketIntUnsigned' else socket_type
-			node_group.interface.new_socket(socket_name, in_out=in_out, socket_type=socket_type)
-			return node_group.nodes[group_name]
-		else:
-			node = node_group.nodes.new(node_name)
-			if in_out == 'INPUT':
-				node_group.inputs.new(socket_type, socket_name)
-			else:
-				node_group.outputs.new(socket_type, socket_name)
-		return node
+	padding = 50
+	group_in.location = (0, 0)
+	_placeNodeAlongside(node_mesh_to_points, group_in, padding)
+	_placeNodeAlongside(node_set_material, node_mesh_to_points, padding)
+	_placeNodeAlongside(group_out, node_set_material, padding)
+	return node_group
 
 
 def register():

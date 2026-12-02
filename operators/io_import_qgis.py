@@ -48,6 +48,9 @@ from ..core.qgis import project as qgis
 from ..core.basemaps.xyz import registerXYZSource, zoomForResolution, tileCount, fetchXYZ, XYZPrefetch, WM_RES0
 from .utils import adjust3Dview, getBBOX, placeObj, addTexture
 from .utils.point_markers import setPointMarkersMaterial
+from .io_import_laz import assignPointCloudNodes
+from ..core import HAS_GDAL
+from ..core.georaster import GeoRaster
 
 PKG = __package__.rsplit('.', 1)[0]
 
@@ -113,6 +116,12 @@ class BGIS_PG_qgis_layer(PropertyGroup):
 	icon: StringProperty()
 	groupPath: StringProperty()
 	selected: BoolProperty(name="Import", description="Import this layer")
+	isRaster: BoolProperty() #raster file layer: image, terrain or points
+	importAs: EnumProperty(name="Import as", description="How to import this raster layer", items=[
+		('IMAGE', 'Image', "Image on a flat plane", 'IMAGE_DATA', 0),
+		('TERRAIN', 'Terrain', "Elevation data (DEM): a mesh displaced by the raster values", 'MOD_DISPLACE', 1),
+		('POINTS', 'Point cloud', "Elevation data (DEM): one point per pixel at its elevation", 'POINTCLOUD_DATA', 2),
+		])
 	supported: BoolProperty()
 	reason: StringProperty()
 
@@ -133,6 +142,8 @@ def fillLayerList(wm, project):
 			item.supported = False
 			item.reason = "Enable Allow Online Access (Preferences > System) to download basemaps"
 		item.selected = layer.supported and layer.visible
+		item.isRaster = layer.kind == qgis.RASTER
+		item.importAs = 'TERRAIN' if layer.height else 'IMAGE'
 	if project.canvasExtent is not None:
 		wm.bgis_qgis_region = 'CANVAS'
 		applyRegionPreset(wm, project)
@@ -140,6 +151,10 @@ def fillLayerList(wm, project):
 
 def selectedLayers(wm, project):
 	return [project.layers[item.order] for item in wm.bgis_qgis_layers if item.selected and item.supported]
+
+def rasterImportModes(wm):
+	'''{order: 'TERRAIN' or 'POINTS'} of the raster layers imported as elevation data'''
+	return {item.order: item.importAs for item in wm.bgis_qgis_layers if item.isRaster and item.importAs != 'IMAGE'}
 
 def layersExtent(layers, crs):
 	'''Union of the layers extents, in crs (None if no layer has an extent)'''
@@ -334,6 +349,10 @@ class BGIS_UL_qgis_layers(UIList):
 		info.alignment = 'RIGHT'
 		info.enabled = False
 		info.label(text=item.reason if not item.supported else (item.groupPath or item.kindLabel))
+		if item.isRaster:
+			mode = row.row()
+			mode.enabled = item.supported and item.selected
+			mode.prop(item, 'importAs', text='', icon_only=True)
 
 
 class IMPORTGIS_OT_qgis_select(Operator):
@@ -475,6 +494,7 @@ class IMPORTGIS_OT_qgis_project(Operator):
 			self.report({'ERROR'}, f"Cannot set the scene CRS {project.crs}: {e}")
 			return {'CANCELLED'}
 
+		heights = rasterImportModes(wm)
 		collections = {}
 		imported, failed, importedLayers = [], [], []
 		adjustView = prefs.adjust3Dview
@@ -484,7 +504,7 @@ class IMPORTGIS_OT_qgis_project(Operator):
 			for layer in reversed(layers):
 				before = set(bpy.data.objects)
 				try:
-					result = importLayer(context, layer, project, prefs, self)
+					result = importLayer(context, layer, project, prefs, self, rasterMode=heights.get(layer.order, 'IMAGE'))
 				except Exception as e:
 					log.error(f"Cannot import QGIS layer {layer.name}", exc_info=True)
 					failed.append(f"{layer.name} ({e})")
@@ -499,8 +519,8 @@ class IMPORTGIS_OT_qgis_project(Operator):
 		finally:
 			prefs.adjust3Dview = adjustView
 
-		#raster planes all lie at z=0: offset them in QGIS drawing order (top layer highest)
-		planes = [(layer, objs) for layer, objs in importedLayers if layer.kind in (qgis.RASTER, qgis.XYZ)]
+		#raster planes all lie at z=0: offset them in QGIS drawing order (top layer highest), elevation data stays at its elevation
+		planes = [(layer, objs) for layer, objs in importedLayers if layer.kind in (qgis.RASTER, qgis.XYZ) and layer.order not in heights]
 		for rank, (layer, objs) in enumerate(sorted(planes, key=lambda lo: lo[0].order)):
 			for obj in objs:
 				obj.location.z -= rank * RASTER_STACK_GAP
@@ -740,8 +760,8 @@ def ensurePredefCRS(prefs, crs, name):
 	prefs.predefCrsJson = json.dumps(data)
 
 
-def importLayer(context, layer, project, prefs, options):
-	'''Run the BlenderGIS importer matching the layer kind'''
+def importLayer(context, layer, project, prefs, options, rasterMode='IMAGE'):
+	'''Run the BlenderGIS importer matching the layer kind, rasterMode imports a raster as IMAGE, TERRAIN or POINTS'''
 	if layer.kind == qgis.XYZ:
 		return importXYZ(context, layer, project, prefs, options)
 	if layer.kind == qgis.SHP:
@@ -754,6 +774,11 @@ def importLayer(context, layer, project, prefs, options):
 			where=ogr['where'] or '', geometryType=ogr['geometryType'] or '')
 	ensurePredefCRS(prefs, layer.crs, layer.crsName)
 	if layer.kind == qgis.RASTER:
+		if rasterMode == 'TERRAIN':
+			return bpy.ops.importgis.georaster(filepath=layer.path, importMode='DEM', subdivision='subsurf',
+				reprojection=True, rastCRS=layer.crs)
+		if rasterMode == 'POINTS':
+			return importRasterAsPoints(context, layer)
 		return bpy.ops.importgis.georaster(filepath=layer.path, importMode='PLANE', reprojection=True, rastCRS=layer.crs)
 	if layer.kind == qgis.ASC:
 		return bpy.ops.importgis.asc_file(filepath=layer.path, fileCRS=layer.crs)
@@ -762,6 +787,48 @@ def importLayer(context, layer, project, prefs, options):
 		return bpy.ops.importgis.laz(filepath=layer.path, files=[{'name': os.path.basename(layer.path)}],
 			crsSource='CUSTOM', customCRS=layer.crs, point_size=options.point_size)
 	raise ValueError(f"Unsupported layer kind {layer.kind}")
+
+
+#more pixels are subsampled with a regular step
+MAX_DEM_POINTS = 4_000_000
+
+def importRasterAsPoints(context, layer):
+	'''DEM raster as a BlenderGIS point cloud: a point per pixel center at its elevation (first band), nodata skipped'''
+	geoscn = GeoScene(context.scene)
+	rast = GeoRaster(layer.path, useGDAL=HAS_GDAL)
+	data = rast.readAsNpArray().data
+	if data.ndim == 3:
+		data = data[..., 0]
+	h, w = data.shape
+	step = max(1, math.ceil(math.sqrt(w * h / MAX_DEM_POINTS)))
+	rows, cols = np.mgrid[0:h:step, 0:w:step]
+	z = data[rows, cols]
+	valid = ~np.ma.getmaskarray(z) & np.isfinite(np.ma.getdata(z))
+	(x0, y0), (pxSizeX, pxSizeY) = rast.georef.origin, rast.georef.pxSize #origin is the top left pixel center
+	x = x0 + pxSizeX * cols[valid]
+	y = y0 + pxSizeY * rows[valid]
+	z = np.ma.getdata(z)[valid].astype(np.float64)
+	if not len(z):
+		raise ValueError("The raster has no valid elevation value")
+	#spacing of the points in scene units, for their size
+	sx, sy = np.array([x0, x0 + pxSizeX * step]), np.array([y0, y0])
+	if geoscn.crs != layer.crs:
+		toScene = pyproj.Transformer.from_crs(layer.crs, geoscn.crs, always_xy=True)
+		x, y = toScene.transform(x, y)
+		sx, sy = toScene.transform(sx, sy)
+	spacing = float(np.hypot(sx[1] - sx[0], sy[1] - sy[0]))
+	if not geoscn.isGeoref:
+		geoscn.setOriginPrj(float(np.mean(x)), float(np.mean(y)))
+	dx, dy = geoscn.getOriginPrj()
+	co = np.column_stack([np.asarray(x) - dx, np.asarray(y) - dy, z]).astype(np.float32)
+	mesh = bpy.data.meshes.new(layer.name)
+	mesh.vertices.add(len(co))
+	mesh.vertices.foreach_set('co', co.ravel())
+	mesh.update()
+	obj = placeObj(mesh, layer.name)
+	assignPointCloudNodes(obj, spacing / 2) #touching points
+	obj['bgis_dem_step'] = step
+	return {'FINISHED'}
 
 
 #basemap images are written next to the saved .blend file, or in the cache folder until it is saved

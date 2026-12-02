@@ -74,6 +74,7 @@ class Layer():
 		self.order = 0 #position in the layer tree, 0 is the top (drawn above the others)
 		self.color = None #(r, g, b, a) floats of a single symbol renderer
 		self.xyz = None #XYZ tiles parameters: dict with url, zmin, zmax, referer
+		self.height = False #raster that looks like elevation data (DEM), to import as terrain by default
 		self.kind = UNSUPPORTED
 		self.reason = None #why the layer cannot be imported
 
@@ -166,6 +167,8 @@ class QgisProject():
 		if layer.provider == 'ogr':
 			layer.ogr = _readOgrOptions(layer.subset)
 		layer.kind, layer.reason = _classify(layer)
+		if layer.kind == RASTER:
+			layer.height = _looksLikeHeight(layer, ml)
 		if layer.reason is None and layer.path is not None and not os.path.exists(layer.path):
 			layer.reason = "File not found: " + layer.path
 		if layer.reason is None and layer.kind in SUPPORTED_KINDS and layer.kind != XYZ and not layer.crs: #XYZ tiles are always web mercator
@@ -266,6 +269,20 @@ def _readSymbolColor(ml):
 				return color
 	return None
 
+#acronyms in capitals anywhere ("GoogleDEM"), in lowercase only on their own ("lidar_dtm" but not "demo"), words in any case
+HEIGHT_ACRONYMS = re.compile(r'DEM|DSM|DTM|SRTM|(?<![a-z])(?:dem|dsm|dtm|srtm)(?![a-z])')
+HEIGHT_WORDS = re.compile(r'elevation|height|altitude|terrain', re.IGNORECASE)
+
+def _looksLikeHeight(layer, ml):
+	'''Whether a raster layer is likely elevation data: drawn as hillshade in QGIS, or named like a DEM'''
+	renderer = ml.find('./pipe/rasterrenderer')
+	if renderer is not None and renderer.get('type') == 'hillshade':
+		return True
+	names = [layer.name or '']
+	if layer.path:
+		names.append(os.path.splitext(os.path.basename(layer.path))[0])
+	return any(HEIGHT_ACRONYMS.search(n) or HEIGHT_WORDS.search(n) for n in names)
+
 def _classify(layer):
 	'''Return (kind, reason) for a layer, reason is None when it can be imported'''
 	ext = os.path.splitext(layer.path)[1].lower() if layer.path else ''
@@ -298,3 +315,4 @@ def _classify(layer):
 			return POINTCLOUD, None
 		return UNSUPPORTED, "Only LAS/LAZ point clouds are supported"
 	return UNSUPPORTED, f"Layer type '{layer.type}' is not supported"
+
